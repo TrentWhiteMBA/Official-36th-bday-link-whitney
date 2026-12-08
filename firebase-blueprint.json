@@ -1,0 +1,168 @@
+{
+  "entities": {
+    "Rsvp": {
+      "title": "Guest RSVP",
+      "description": "Private RSVP submission for a guest attending 36 Candles & A Cold Case, including contact PII and dietary notes.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the guest who owns this RSVP.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Full name of the guest.",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "contact": {
+          "type": "string",
+          "description": "Guest phone number or email address (PII).",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "attending": {
+          "type": "string",
+          "description": "Attendance confirmation.",
+          "enum": ["yes", "no"]
+        },
+        "dietaryNotes": {
+          "type": "string",
+          "description": "Dietary restrictions or allergy notes.",
+          "maxLength": 300
+        },
+        "claimedCharacterId": {
+          "type": "string",
+          "description": "ID of the claimed character or empty string if unclaimed.",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "claimedCharacterTitle": {
+          "type": "string",
+          "description": "Title of the claimed character or empty string if unclaimed.",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when RSVP was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when RSVP was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "fullName",
+        "contact",
+        "attending",
+        "dietaryNotes",
+        "claimedCharacterId",
+        "claimedCharacterTitle",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CharacterClaim": {
+      "title": "Character Claim",
+      "description": "Public non-PII claim record locking a Prime Suspect or Faculty Detective slot to a guest.",
+      "type": "object",
+      "properties": {
+        "characterId": {
+          "type": "string",
+          "description": "Deterministic ID of the character slot.",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "characterTitle": {
+          "type": "string",
+          "description": "Display title of the character role.",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "pool": {
+          "type": "string",
+          "description": "Whether this claim is a unique Prime Suspect or from the Faculty Detective pool.",
+          "enum": ["suspect", "detective"]
+        },
+        "claimedByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the guest who claimed the character.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "claimedByName": {
+          "type": "string",
+          "description": "Public guest name shown on the gold CLAIMED BY stamp.",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "rsvpId": {
+          "type": "string",
+          "description": "Document ID of the guest RSVP associated with this claim.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "description": "Claim status.",
+          "enum": ["claimed"]
+        },
+        "claimedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the character was claimed."
+        }
+      },
+      "required": [
+        "characterId",
+        "characterTitle",
+        "pool",
+        "claimedByUid",
+        "claimedByName",
+        "rsvpId",
+        "status",
+        "claimedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "Host Admin",
+      "description": "Trusted host admin directory document.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["host"]
+        }
+      },
+      "required": ["email", "role"]
+    }
+  },
+  "firestore": {
+    "/rsvps/{rsvpId}": {
+      "schema": { "$ref": "#/entities/Rsvp" },
+      "description": "Private guest RSVP documents isolated per owner UID and accessible to Host Admin."
+    },
+    "/characterClaims/{characterId}": {
+      "schema": { "$ref": "#/entities/CharacterClaim" },
+      "description": "Public non-PII character availability and claimed-by stamps for live drafting."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Admin allowlist table for Host Admin access."
+    }
+  }
+}

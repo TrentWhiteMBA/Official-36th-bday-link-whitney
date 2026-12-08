@@ -1,0 +1,214 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened Global Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'tdwspurs4@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Validation Blueprint: Guest RSVP
+    function isValidRsvp(data) {
+      return data.keys().hasAll([
+        'uid',
+        'fullName',
+        'contact',
+        'attending',
+        'dietaryNotes',
+        'claimedCharacterId',
+        'claimedCharacterTitle',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid',
+        'fullName',
+        'contact',
+        'attending',
+        'dietaryNotes',
+        'claimedCharacterId',
+        'claimedCharacterTitle',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80
+      && data.contact is string && data.contact.size() >= 3 && data.contact.size() <= 120
+      && data.attending is string && data.attending in ['yes', 'no']
+      && data.dietaryNotes is string && data.dietaryNotes.size() <= 300
+      && data.claimedCharacterId is string && data.claimedCharacterId.size() <= 64 && data.claimedCharacterId.matches('^[a-zA-Z0-9_\\-]*$')
+      && data.claimedCharacterTitle is string && data.claimedCharacterTitle.size() <= 80
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: Public Character Claim (Zero PII)
+    function isValidCharacterClaim(data, docId) {
+      return data.keys().hasAll([
+        'characterId',
+        'characterTitle',
+        'pool',
+        'claimedByUid',
+        'claimedByName',
+        'rsvpId',
+        'status',
+        'claimedAt'
+      ])
+      && data.keys().hasOnly([
+        'characterId',
+        'characterTitle',
+        'pool',
+        'claimedByUid',
+        'claimedByName',
+        'rsvpId',
+        'status',
+        'claimedAt'
+      ])
+      && data.characterId is string && data.characterId.size() >= 2 && data.characterId.size() <= 64 && data.characterId.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.characterId == docId
+      && data.characterTitle is string && data.characterTitle.size() >= 2 && data.characterTitle.size() <= 80
+      && data.pool is string && data.pool in ['suspect', 'detective']
+      && data.claimedByUid is string && data.claimedByUid.size() >= 1 && data.claimedByUid.size() <= 128 && data.claimedByUid.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.claimedByName is string && data.claimedByName.size() >= 2 && data.claimedByName.size() <= 80
+      && data.rsvpId is string && data.rsvpId.size() >= 1 && data.rsvpId.size() <= 128 && data.rsvpId.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.status is string && data.status == 'claimed'
+      && data.claimedAt is timestamp;
+    }
+
+    // Collection: Private Guest RSVPs (PII Isolated)
+    match /rsvps/{rsvpId} {
+      allow get: if isVerifiedUser() && isValidId(rsvpId) && (
+        rsvpId == request.auth.uid || isAdmin()
+      );
+
+      allow list: if isVerifiedUser() && (
+        resource.data.uid == request.auth.uid || isAdmin()
+      );
+
+      allow create: if isVerifiedUser()
+        && isValidId(rsvpId)
+        && isValidRsvp(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            rsvpId == request.auth.uid
+            && incoming().uid == request.auth.uid
+            && incoming().claimedCharacterId == ''
+            && incoming().claimedCharacterTitle == ''
+          )
+        );
+
+      allow update: if isVerifiedUser()
+        && isValidId(rsvpId)
+        && isValidRsvp(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            // Action: Update own RSVP details
+            rsvpId == request.auth.uid
+            && existing().uid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'contact', 'attending', 'dietaryNotes', 'updatedAt'])
+          ) || (
+            // Action: Atomic sync of claimed character on own RSVP
+            rsvpId == request.auth.uid
+            && existing().uid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['claimedCharacterId', 'claimedCharacterTitle', 'updatedAt'])
+            && (
+              (incoming().claimedCharacterId == '' && incoming().claimedCharacterTitle == '') || (
+                incoming().claimedCharacterId != ''
+                && existsAfter(/databases/$(database)/documents/characterClaims/$(incoming().claimedCharacterId))
+                && getAfter(/databases/$(database)/documents/characterClaims/$(incoming().claimedCharacterId)).data.claimedByUid == request.auth.uid
+              )
+            )
+          )
+        );
+
+      allow delete: if isValidId(rsvpId) && isAdmin();
+    }
+
+    // Collection: Public Character Claims (Zero PII — Live Availability Board)
+    match /characterClaims/{characterId} {
+      allow get: if isVerifiedUser() && isValidId(characterId) && (resource == null || resource.data.status == 'claimed');
+
+      allow list: if isVerifiedUser() && resource.data.status == 'claimed';
+
+      allow create: if isVerifiedUser()
+        && isValidId(characterId)
+        && isValidCharacterClaim(incoming(), characterId)
+        && incoming().claimedAt == request.time
+        && exists(/databases/$(database)/documents/rsvps/$(incoming().rsvpId))
+        && (
+          isAdmin() || (
+            incoming().claimedByUid == request.auth.uid
+            && incoming().rsvpId == request.auth.uid
+            && get(/databases/$(database)/documents/rsvps/$(incoming().rsvpId)).data.attending == 'yes'
+          )
+        );
+
+      allow update: if isVerifiedUser()
+        && isValidId(characterId)
+        && isValidCharacterClaim(incoming(), characterId)
+        && incoming().characterId == existing().characterId
+        && (
+          (
+            // Action: Admin reassigns claim
+            isAdmin()
+            && incoming().claimedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['claimedByUid', 'claimedByName', 'rsvpId', 'claimedAt'])
+            && exists(/databases/$(database)/documents/rsvps/$(incoming().rsvpId))
+          ) || (
+            // Action: Guest refreshes display name on own claim
+            existing().claimedByUid == request.auth.uid
+            && incoming().claimedByUid == existing().claimedByUid
+            && incoming().claimedAt == existing().claimedAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['claimedByName'])
+          )
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(characterId)
+        && (
+          existing().claimedByUid == request.auth.uid || isAdmin()
+        );
+    }
+
+    // Collection: Host Admins (Read-only self check; managed by bootstrapped admin)
+    match /admins/{adminUid} {
+      allow get: if isVerifiedUser() && isValidId(adminUid) && (adminUid == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+  }
+}

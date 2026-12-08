@@ -1,0 +1,6 @@
+{
+  "name": "36 Candles & A Cold Case",
+  "description": "Whitney's Golden Apple Birthday Mystery — interactive RSVP and live suspect character draft for Saturday, February 6, 2027 at Ida Claire, San Antonio, TX.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
